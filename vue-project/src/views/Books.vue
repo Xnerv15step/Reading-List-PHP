@@ -29,6 +29,10 @@ const RATE_WORD = ['', 'one', 'two', 'three']
 // 應用程式狀態變數
 // ============================================================
 
+const apiToken = ref('')
+const apiReady = ref(false)
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+const authConfig = () => ({ headers: { Authorization: `Bearer ${apiToken.value.trim()}` } })
 const books     = ref([])    // 書籍陣列（從資料庫載入的所有資料）
 const editIdx   = ref(-1)    // 目前編輯的書籍索引；-1 代表新增模式
 const starVal   = ref(0)     // Modal 內目前選取的星星數（0–3）
@@ -61,17 +65,22 @@ function showToast(msg, duration = 2000) {
   }, duration)
 }
 async function loadBooks() {
+  if (!apiToken.value.trim()) {
+    apiReady.value = false
+    books.value = []
+    showToast('請先輸入 API 存取金鑰')
+    return
+  }
   try {
-    const res = await axios.get('http://localhost:8000/api/books')
+    const res = await axios.get(`${API_BASE}/api/books`, authConfig())
     books.value = res.data
+    apiReady.value = true
   } catch (error) {
-    console.error('載入失敗:', error)
+    books.value = []
+    apiReady.value = false
+    showToast('無法連線，請確認伺服器及存取金鑰')
   }
 }
-
-
-// 頁面載入時立即執行一次
-loadBooks()
 
 // ============================================================
 // 開啟 Modal
@@ -79,6 +88,7 @@ loadBooks()
 // idx >= 0 → 編輯模式（帶入該書籍的資料）
 // ============================================================
 function openModal(idx = -1) {
+  if (!apiReady.value) { showToast('請先連線'); return }
   editIdx.value = idx
   if (idx === -1) {
     // 新增模式：重置表單
@@ -106,17 +116,21 @@ async function saveBook() {
 
   const entry = { ...form.value, rate: starVal.value }
 
-  if (editIdx.value === -1) {
+  try {
+    if (editIdx.value === -1) {
     // 新增：POST /api/books
-    await axios.post('http://localhost:8000/api/books', entry)
+    await axios.post(`${API_BASE}/api/books`, entry, authConfig())
   } else {
     // 修改：PUT /api/books/:id
     const book = books.value[editIdx.value]
-    await axios.put(`http://localhost:8000/api/books/${book.id}`, entry)
+    await axios.put(`${API_BASE}/api/books/${book.id}`, entry, authConfig())
   }
 
-  showModal.value = false
-  loadBooks()  // 儲存後重新載入書單，確保畫面同步
+    showModal.value = false
+    await loadBooks()
+  } catch {
+    showToast('儲存失敗，請確認金鑰及連線')
+  }
 }
 
 // ============================================================
@@ -126,8 +140,12 @@ async function saveBook() {
 async function deleteBook(idx) {
   if (!confirm(`確定刪除「${books.value[idx].title}」？`)) return
   const book = books.value[idx]
-  await axios.delete(`http://localhost:8000/api/books/${book.id}`)
-  loadBooks()  // 刪除後重新載入書單
+  try {
+    await axios.delete(`${API_BASE}/api/books/${book.id}`, authConfig())
+    await loadBooks()
+  } catch {
+    showToast('刪除失敗，請確認金鑰及連線')
+  }
 }
 
 // ============================================================
@@ -210,6 +228,12 @@ const filteredBooks = computed(() => {
     <!-- 標題 -->
     <h1>閱讀 <span>清單</span></h1>
 
+    <form class="toolbar" @submit.prevent="loadBooks">
+      <label for="api-token">API 存取金鑰</label>
+      <input id="api-token" v-model="apiToken" type="password" autocomplete="off" @input="apiReady = false; books = []" />
+      <button class="btn-add" type="submit">連線</button>
+    </form>
+
     <!-- 統計面板：顯示各狀態書籍數量 -->
     <div class="stats">
       <div class="stat-card total">
@@ -249,7 +273,7 @@ const filteredBooks = computed(() => {
         <option value="1">⭐ 一顆以上</option>
         <option value="0">尚未評分</option>
       </select>
-      <button class="btn-add" @click="openModal()">＋ 新增書籍</button>
+      <button class="btn-add" :disabled="!apiReady" @click="openModal()">＋ 新增書籍</button>
     </div>
 
     <!-- 書單表格 -->

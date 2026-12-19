@@ -1,2 +1,5 @@
 schema_utf8.sql
 .env
+.env.*
+!.env.example
+*.log

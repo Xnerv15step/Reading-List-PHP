@@ -4,6 +4,10 @@
 }
 
 :{$PORT} {
-    root * /app
-    php_server
+    root * /app/reading-list-php
+    route {
+        @nonApi not path /api/books /api/books/*
+        respond @nonApi 404
+        php_server
+    }
 }

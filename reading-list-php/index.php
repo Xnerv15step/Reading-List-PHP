@@ -2,7 +2,13 @@
 // ============================================================
 // 設定回應格式為 JSON，告訴前端回傳的資料是 JSON 格式
 // ============================================================
-header("Content-Type: application/json");
+ini_set("display_errors", "0");
+header("Content-Type: application/json; charset=utf-8");
+header("Cache-Control: no-store");
+set_exception_handler(static function (Throwable $e): void {
+    http_response_code(500);
+    echo json_encode(["error" => "伺服器暫時無法完成操作"]);
+});
 
 function loadDotEnv(string $path): void
 {
@@ -14,29 +20,55 @@ function loadDotEnv(string $path): void
         [$key, $val] = explode('=', $line, 2);
         $key = trim($key, " \t\r\n\0\x0B\xEF\xBB\xBF"); // 去掉 BOM
         $val = trim($val);
-        putenv("$key=$val");
-        $_ENV[$key] = $val;
+        // 優先使用部署環境中的設定，不由本機檔案覆寫。
+        if (getenv($key) === false) {
+            putenv("$key=$val");
+            $_ENV[$key] = $val;
+        }
     }
 }
 loadDotEnv(__DIR__ . '/.env');
 
-// ============================================================
-// CORS 設定：允許跨來源請求（前端與後端不同 port 時必須設定）
-// Access-Control-Allow-Origin  : 允許所有來源（* 代表任何網域）
-// Access-Control-Allow-Methods : 允許的 HTTP 方法
-// Access-Control-Allow-Headers : 允許前端帶的 header（如 JWT Token）
-// ============================================================
-header("Access-Control-Allow-Origin: *");
+// 僅允許此 API 的路徑，避免直接請求設定檔、原始碼或其他檔案。
+$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
+if (!is_string($path) || !preg_match('#^/api/books(?:/[0-9]+)?$#D', $path)) {
+    http_response_code(404);
+    echo json_encode(["error" => "Not found"]);
+    exit;
+}
+
+// CORS 僅允許明確指定的前端來源（開發環境預設 localhost）。
+$allowedOrigins = array_filter(array_map('trim', explode(',', getenv('ALLOWED_ORIGINS') ?: 'http://localhost:5173,http://127.0.0.1:5173')));
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($origin !== '') {
+    if (!in_array($origin, $allowedOrigins, true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Origin not allowed"]);
+        exit;
+    }
+    header("Access-Control-Allow-Origin: " . $origin);
+    header("Vary: Origin");
+}
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization");
 
-// ============================================================
-// 處理 OPTIONS 預檢請求（Preflight）
-// 瀏覽器在發送跨域請求前，會先發一個 OPTIONS 請求確認伺服器是否允許
-// 直接回 200 並結束，不需要進入任何業務邏輯
-// ============================================================
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
+    http_response_code(204);
+    exit;
+}
+
+// 單一使用者工具：未設定有效金鑰便拒絕存取，不退回匿名模式。
+// 對外部署必須使用 HTTPS，並將金鑰只保存在伺服器環境與使用者記憶體。
+$apiToken = getenv('API_ACCESS_TOKEN');
+if (!is_string($apiToken) || strlen($apiToken) < 32) {
+    http_response_code(503);
+    echo json_encode(["error" => "API 尚未完成安全設定"]);
+    exit;
+}
+$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+if (!preg_match('/^Bearer ([^\s]+)$/iD', $authorization, $match) || !hash_equals($apiToken, $match[1])) {
+    http_response_code(401);
+    echo json_encode(["error" => "需要有效的 API 存取金鑰"]);
     exit;
 }
 

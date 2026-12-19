@@ -29,9 +29,9 @@ function getDB(): PDO
         );
         return $pdo;
     } catch (PDOException $e) {
-        // 連線失敗時回傳 500，並顯示錯誤訊息
+        // 連線失敗時回傳 500，不對外曝光連線資訊
         http_response_code(500);
-        echo json_encode(["error" => "DB connection failed: " . $e->getMessage()]);
+        echo json_encode(["error" => "資料庫連線失敗"]);
         exit; // 終止程式，避免繼續執行後續邏輯
     }
 }
